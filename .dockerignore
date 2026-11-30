@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!requirements.txt
+!monitor_bestel.py
+!healthcheck.py
+
+!extractor_bestel.py
+!verificar_lectura.py

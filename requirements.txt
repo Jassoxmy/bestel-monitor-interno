@@ -1,0 +1,5 @@
+playwright==1.63.0
+requests==2.34.2
+urllib3==2.8.0
+python-dotenv==1.2.4
+filelock==4.2.1

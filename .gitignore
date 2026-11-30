@@ -1,0 +1,27 @@
+# Configuración y credenciales de producción
+/config.json
+/secrets/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Estado local y evidencias operativas
+/data/
+/logs/
+/diagnostico/
+*.db
+*.db-*
+*.sqlite*
+*.log
+__pycache__/
+.venv/
+
+# Copias y exportaciones
+respaldo*/
+*.bak*
+*.antes-*
+*.tar
+*.tar.gz
+*.vma*
