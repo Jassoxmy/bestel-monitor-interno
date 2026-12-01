@@ -2,9 +2,6 @@
 
 Esta versión adapta el paquete original de Windows (v1) para ejecutarse en contenedor. No incluye contraseñas y conserva los cinco enlaces originales de monitoreo.
 
-**Antes de empezar, ten en cuenta:**
-* **Calibración pendiente:** El proyecto aún no ha sido probado contra el portal real, por lo que deberás ajustar los selectores de las tablas antes de pasarlo a producción.
-* **No migres la base de datos v1:** La estructura de los IDs de eventos cambió. Haz un respaldo aparte de tu proyecto anterior y empieza con una base limpia.
 
 ---
 
