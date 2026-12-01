@@ -1,15 +1,18 @@
-# Bestel Monitor 2 — Despliegue en EndeavourOS, Docker y Portainer
+# Bestel Monitor 2 — Guía de despliegue (EndeavourOS + Docker + Portainer)
 
-Esta versión adapta el paquete original de Windows (v1) para ejecutarse en contenedor. No incluye contraseñas y conserva los cinco enlaces originales de monitoreo.
+Notas personales de despliegue para migrar el monitor de Bestel de Windows (v1) a contenedor en mi laptop con EndeavourOS. El paquete no incluye contraseñas y mantiene los cinco enlaces originales.
 
+**Consideraciones importantes antes de arrancar:**
+* **Calibración pendiente:** Esta versión aún no está validada contra el portal autenticado; hay que ajustar los selectores CSS de las tablas antes de dejarlo en producción.
+* **Empezar en limpio:** No importar la base de datos de la v1 porque cambió la estructura de los IDs de eventos. Dejar un respaldo aparte del proyecto viejo.
 
 ---
 
-## 1. Preparar el equipo
+## 1. Preparar el entorno en la laptop
 
-Ejecuta estos comandos directamente en la **terminal de tu laptop** (no dentro de la consola de Portainer). Partimos de la base de que ya tienes Docker Engine funcionando en modo *Standalone* (no Swarm), Portainer conectado a ese mismo motor, una arquitectura compatible con Playwright y credenciales válidas de Bestel. No necesitas instalar Python en tu sistema operativo; todo correrá dentro del contenedor Ubuntu.
+Todos los comandos van directo en la terminal de la laptop (no en la consola de Portainer). Requisitos previos: Docker Engine corriendo en modo *Standalone*, Portainer conectado al mismo Engine, arquitectura compatible con la imagen de Playwright y acceso autorizado a Bestel. No hace falta instalar Python en el host porque corre dentro del contenedor Ubuntu.
 
-Verifica tu arquitectura y asegura que el servicio de Docker esté activo:
+Verificar arquitectura y activar Docker:
 
 ```bash
 uname -m
@@ -18,21 +21,21 @@ sudo docker version
 sudo docker compose version
 ```
 
-Si te falta `docker-compose`, `unzip`, `curl` o `nano`, actualiza el sistema completo e instálalos en una ventana de mantenimiento (en EndeavourOS/Arch conviene evitar actualizaciones parciales):
+Si falta `docker-compose`, `unzip`, `curl` o `nano`, actualizar todo el sistema e instalar (evitar actualizaciones parciales en Arch/EndeavourOS):
 
 ```bash
 sudo pacman -Syu --needed docker-compose unzip curl nano
 ```
 
-> **Notas de seguridad y energía:**
-> * **Permisos:** No agregaremos tu usuario al grupo `docker`; usar `sudo` mantiene explícito cuándo ejecutas acciones administrativas. Por su parte, Portainer maneja privilegios altos: úsalo solo en red local o VPN, bajo HTTPS, con contraseña única y nunca lo expongas a Internet.
-> * **Suspensión:** En los ajustes de energía de tu entorno (KDE, GNOME o Xfce), desactiva la suspensión automática cuando esté conectada a la corriente y al cerrar la tapa, pero mantén activas las protecciones por batería crítica. Procura dejarla bien ventilada y conectada por Ethernet. Haz una prueba cerrando la tapa para confirmar que el monitor sigue corriendo (no hace falta tocar `systemd-logind` ni configurar auto-login gráfico).
+**Notas de configuración:**
+* **Permisos:** No agregar mi usuario al grupo `docker`; usar `sudo` deja explícito el acceso administrativo. Portainer también tiene privilegios altos: mantenerlo solo en red interna/VPN, por HTTPS, con contraseña exclusiva y nunca expuesto a Internet.
+* **Energía y tapa:** En los ajustes de energía del entorno de escritorio, desactivar la suspensión automática con corriente y al cerrar la tapa, pero mantener la protección por batería crítica. Dejar la laptop bien ventilada y conectada por Ethernet de preferencia. Probar cerrar la tapa y verificar que el contenedor siga corriendo (no hace falta tocar `systemd-logind` ni activar auto-login gráfico).
 
 ---
 
-## 2. Extraer el paquete y preparar carpetas
+## 2. Extraer el paquete y crear estructura
 
-Descarga `BestelMonitor_Docker_v2.zip` (el ejemplo asume que está en `~/Downloads`, ajústalo si usas `~/Descargas`). Si ya existe algo en `/opt/bestel-monitor`, **detente y respáldalo** para no sobrescribir tu configuración anterior.
+Descargar `BestelMonitor_Docker_v2.zip` (ajustar la ruta si el navegador descarga en `~/Descargas`). Si ya existe algo en `/opt/bestel-monitor`, detenerme y respaldarlo antes para no pisar nada.
 
 ```bash
 cd ~/Downloads
@@ -44,27 +47,26 @@ sudo install -d -m 700 -o 1000 -g 1000 data logs diagnostico secrets
 sudo install -m 600 -o 1000 -g 1000 secrets.example secrets/bestel.env
 ```
 
-El UID/GID `1000` corresponde al usuario interno del contenedor, independientemente de cuál sea tu ID en EndeavourOS. Ten en cuenta que los permisos `700`/`600` protegen contra otros usuarios sin privilegios, pero el usuario `root` del equipo sigue teniendo acceso; asegúrate de usar cifrado de disco y respaldos protegidos.
+*Nota:* El UID/GID `1000` corresponde al usuario interno del contenedor. Los permisos `700`/`600` restringen el acceso a otros usuarios sin privilegios, pero `root` del host sigue teniendo lectura, así que conviene mantener cifrado de disco y respaldos protegidos.
 
 ---
 
 ## 3. Configurar credenciales
 
-Abre el archivo de entorno recién creado:
-
 ```bash
 sudo nano /opt/bestel-monitor/secrets/bestel.env
 ```
 
-Reemplaza `CAMBIAR_USUARIO` y `CAMBIAR_PASSWORD` con tus datos de acceso y deja el campo del webhook vacío por ahora. Guarda con `Ctrl+O` (`Enter`) y sal con `Ctrl+X`.
+Cambiar `CAMBIAR_USUARIO` y `CAMBIAR_PASSWORD`. Dejar vacío el webhook por ahora. Guardar con `Ctrl+O` + `Enter` y salir con `Ctrl+X`.
 
-* **Precaución:** Nunca compartas este archivo por chat ni lo subas a Git. El script lo lee como un archivo `dotenv` estándar (sin ejecutarlo como shell ni interpolar variables); si tu contraseña lleva comillas simples, escápalas según la sintaxis *dotenv*. Evita escribir contraseñas directamente en la terminal para no dejarlas en el historial.
+* Nunca mandar este archivo por chat ni subirlo a Git.
+* Se lee como `dotenv` (no se ejecuta como shell ni interpola variables). Si la contraseña lleva comillas simples, hay que escaparlas según la sintaxis *dotenv*. Evitar pasar contraseñas por línea de comandos para no ensuciar el historial.
 
 ---
 
-## 4. Descargar el perfil seccomp y construir la imagen
+## 4. Descargar perfil seccomp y construir imagen
 
-Chromium necesita ciertos permisos de *namespaces* para correr su *sandbox* de forma segura. Descarga el perfil oficial correspondiente a la versión de Playwright que usa el proyecto (`1.63.0`) y revísalo. **Si la descarga falla, detente:** no uses banderas como `privileged`, `seccomp=unconfined` ni `--no-sandbox` para salir del paso.
+Playwright necesita este perfil oficial para habilitar los *namespaces* del sandbox de Chromium sin relajar seguridad. Descargarlo exactamente para la misma versión de la imagen (`1.63.0`). **Si falla la descarga, frenar aquí:** no usar `privileged`, `seccomp=unconfined` ni `--no-sandbox`.
 
 ```bash
 cd /opt/bestel-monitor
@@ -75,103 +77,99 @@ sudo docker compose -p bestel-monitor -f compose.yaml config --quiet
 sudo docker compose -p bestel-monitor -f compose.yaml run --rm --no-deps bestel-monitor python monitor_bestel.py --browser-test
 ```
 
-* **¿Qué esperar?** El comando final debe devolver `Sandbox OK` (esta prueba no se conecta al portal de Bestel). La primera construcción descargará varios cientos de megabytes. Si la etiqueta `1.63.0` llegara a faltar en el futuro, actualiza tanto la imagen como el perfil a la misma versión publicada; nunca mezcles versiones.
-* **Sobre Portainer:** La imagen se construye localmente en tu laptop y Portainer simplemente la reutiliza (el `compose.yaml` no requiere subir nada a Docker Hub). Si el contenedor falla por restricciones de `read_only` o AppArmor en tu kernel, guarda el registro del error para diagnosticarlo antes de relajar las medidas de aislamiento.
+* **Resultado esperado:** `Sandbox OK`. La primera construcción baja varios cientos de MB y no toca el portal de Bestel. Si la etiqueta `1.63.0` ya no está disponible, actualizar tanto la imagen como el perfil a la misma versión; nunca mezclar versiones.
+* La imagen queda guardada localmente y Portainer la reutiliza directo (el Stack no lleva `build:` ni requiere Docker Hub). Si `read_only` o el sandbox dan problemas por diferencias de kernel/AppArmor, guardar el log de error para revisarlo antes de bajar el nivel de aislamiento.
 
 ---
 
-## 5. Ejecutar diagnóstico inicial (sin alertas)
-
-Corre el script en modo diagnóstico para comprobar el inicio de sesión y capturar la estructura actual del portal:
+## 5. Diagnóstico inicial (sin alertas)
 
 ```bash
 sudo docker compose -p bestel-monitor -f compose.yaml run --rm --no-deps bestel-monitor python monitor_bestel.py --diagnostic
 sudo ls -lh /opt/bestel-monitor/diagnostico
 ```
 
-Como el navegador corre en modo *headless*, no verás ninguna ventana abrirse; el script iniciará sesión y guardará capturas (PNG) y código fuente (HTML) de los cinco recursos monitoreados.
+El navegador corre en *headless* (no abre ventana). Inicia sesión y guarda HTML y capturas PNG de los cinco recursos.
 
-* Si falla el login, inspecciona el portal desde el navegador de tu laptop y ajusta los selectores `username`, `password` o `submit` en `config.json`. Si aparece algún reto de MFA o CAPTCHA, detente: requerirá un flujo de autenticación distinto y autorizado.
-* **Privacidad:** Los archivos generados en `/opt/bestel-monitor/diagnostico` pueden contener nombres de sedes, direcciones IP o tokens de sesión. Mantenlos privados y revisa su contenido antes de compartirlos. Por seguridad, el monitor mantiene la sesión únicamente en memoria RAM y vuelve a autenticarse cada vez que se reinicia, sin guardar cookies en el disco.
+* Si falla el login, revisar el portal con el inspector del navegador y ajustar `username`, `password` o `submit` en `config.json`. Si llega a pedir MFA o CAPTCHA, no intentar saltarlo; requeriría un flujo autorizado distinto.
+* **Cuidado con los archivos generados:** Los HTML y PNG pueden traer nombres de campus, IPs y tokens. Mantenerlos privados y no compartir HTML completo sin limpiarlo antes. El monitor no guarda cookies en disco: mantiene la sesión en RAM y vuelve a autenticarse al reiniciar.
 
 ---
 
-## 6. Calibrar los selectores de las tablas (Obligatorio)
-
-Abre el archivo de configuración principal:
+## 6. Calibrar selectores de tablas (Obligatorio)
 
 ```bash
 sudo nano /opt/bestel-monitor/config.json
 ```
 
-Revisa el portal autenticado con las herramientas de desarrollo de tu navegador (`F12` → Inspector) y ajusta estos parámetros para cada uno de los cinco recursos:
+Entrar al portal autenticado, abrir DevTools (`F12` → Inspector) y configurar cada recurso:
 
 * **`table_selector`:** Selector CSS que apunte a **una sola** tabla del recurso.
-* **`row_selector`:** Selector para las filas de datos dentro de esa tabla, excluyendo encabezados, pies de página y mensajes de "sin datos" (evita usar un `table tr` genérico).
-* **`empty_selector`:** Selector CSS de un mensaje visible que indique explícitamente que no hay fallas o eventos (no apuntes al título ni a una tabla vacía).
-* **`identity_columns`:** Lista de índices (empezando en `0`) de las columnas que identifican de forma única al nodo (para interfaces, debe incluir nodo + interfaz). No uses columnas dinámicas como porcentajes o estados. **Nota:** Las columnas vacías también cuentan en el índice.
-* **`validated`:** Cámbialo a `true` únicamente después de verificar los cuatro puntos anteriores.
+* **`row_selector`:** Filas de datos dentro de esa tabla, excluyendo encabezados, pies y mensajes de tabla vacía (no usar un `table tr` genérico).
+* **`empty_selector`:** Selector CSS de un mensaje visible que indique explícitamente que no hay problemas (no el título ni una tabla vacía).
+* **`identity_columns`:** Índices base cero de las columnas que identifican al nodo (en interfaces debe incluir nodo + interfaz). No usar porcentajes ni estados. Las columnas vacías también cuentan para el índice.
+* **`validated`:** Poner en `true` solo después de verificar los cuatro puntos anteriores.
 
-> **Ejemplo ilustrativo (no probado en producción):**
+> **Ejemplo ilustrativo (no probado):**
 > `table_selector = "#tablaDown"`, `row_selector = "tbody tr.filaDato"`, `empty_selector = "#sinNodos"`, `identity_columns = [1]`.
-> *Nota:* Si el portal oculta por completo la tabla cuando no hay eventos, no inventes un selector; habrá que adaptar la función `extract_resource` en el código para interpretar ese HTML. Lo mismo aplica si el portal usa *iframes*, paginación o carga virtualizada, ya que el monitor necesita leer el listado completo para no asumir falsas recuperaciones.
+> *Nota:* Si el portal oculta por completo la tabla cuando no hay eventos, el script se detendrá de forma segura y habrá que adaptar `extract_resource` en el código (no inventar selectores). Lo mismo si hay *iframes*, paginación o carga virtualizada, ya que necesita leer todo el listado antes de dar algo por recuperado.
 
-Una vez calibrado, ejecuta una lectura única de prueba:
+Probar una ejecución única después de calibrar:
 
 ```bash
 sudo docker compose -p bestel-monitor -f compose.yaml run --rm --no-deps bestel-monitor python monitor_bestel.py --once
 ```
 
-* **Si todo sale bien:** Cada recurso reportará cuántos eventos encontró y el comando terminará con código `0`. Si algo falla (código `1`), el recurso afectado conservará su estado anterior.
-* **Comportamiento inicial:** La primera lectura válida crea una línea base silenciosa sin enviar alertas. Si quieres que te notifique sobre los incidentes que ya estén activos en esa primera pasada, configura `notify_on_first_run=true` **antes** de ejecutarla. Ten en cuenta que cuando un evento desaparece de la tabla significa que ya no cumple el filtro del portal, lo cual no garantiza necesariamente que el servicio esté 100% restablecido.
+* **Éxito:** Cada recurso reporta su cantidad de eventos y sale con código `0`. Si falla, devuelve código `1` y mantiene el estado anterior del recurso afectado.
+* La primera lectura válida arma una línea base silenciosa. Para alertar incidentes que ya estén activos desde el arranque, poner `notify_on_first_run=true` **antes** de esa primera lectura. Cuando un evento desaparece de la lista significa que ya no cumple el filtro del portal, aunque no garantiza por sí solo que el servicio esté 100% recuperado.
 
 ---
 
 ## 7. Configurar notificaciones (Teams y Correo con Power Automate)
 
-Antes de empezar, confirma con tu equipo de TI que tienes habilitados **Workflows**, **Microsoft Teams** y **Office 365 Outlook** en tu cuenta de Microsoft 365.
+Verificar primero que la cuenta tenga habilitados **Workflows**, **Teams** y **Office 365 Outlook**.
 
-1. En Microsoft Teams, abre la aplicación **Workflows** y crea un flujo nuevo usando el disparador **"When a Teams webhook request is received"**.
-2. **Importante sobre políticas:** Este monitor envía la petición a una URL secreta sin token OAuth. Si la política de tu organización permite que *"Anyone"* (cualquier usuario con el enlace) dispare el flujo, puedes continuar. Si exige autenticación del tenant, **detente**: habría que implementar OAuth en el script; nunca debilites las políticas de seguridad de tu empresa para hacerlo funcionar.
-3. Agrega la acción para publicar una tarjeta adaptativa (*Adaptive Card*) en el canal deseado. En el contenido de la tarjeta usa la expresión:
+1. En Teams, abrir **Workflows** y crear un flujo con el disparador **"When a Teams webhook request is received"**.
+2. **Validación de política:** El script manda la petición a una URL secreta sin token OAuth. Si la política del tenant permite *"Anyone"*, funciona directo. Si exige identidad del tenant, **frenar aquí**: habría que agregar OAuth al script, nunca debilitar políticas para hacerlo pasar.
+3. Configurar la acción para publicar tarjeta adaptativa en el canal destino usando la expresión:
    `triggerBody()?['attachments']?[0]?['content']`
-   *(Si la plantilla que elegiste ya incluye un bucle que recorre `attachments` y publica `content`, déjala tal cual).*
-4. Agrega la acción **Office 365 Outlook → Send an email (V2)** dirigida a los destinatarios correspondientes:
+   *(Si la plantilla ya trae un bucle iterando `attachments` y publicando su `content`, dejarla así).*
+4. Agregar **Office 365 Outlook → Send an email (V2)** hacia los destinatarios definidos:
    * **Asunto:** `concat('[BESTEL][', triggerBody()?['status'], '] ', triggerBody()?['category'])`
    * **Cuerpo:** `concat('Evento: ', triggerBody()?['summary'], ' | Fecha: ', triggerBody()?['detected_at'])`
-5. Te recomiendo poner las acciones de Teams y Correo en **ramas paralelas** para que el fallo de una no bloquee la otra, configurar el manejo de errores y agregar a un compañero autorizado como copropietario del flujo.
-6. Guarda el flujo, copia la URL generada del webhook y pégala en tu archivo de secretos para hacer una prueba real:
+5. Poner Teams y correo en **ramas paralelas**, configurar manejo de fallos y agregar un copropietario autorizado al flujo.
+6. Guardar, copiar la URL del webhook al `.env` y mandar una prueba:
 
 ```bash
 sudo nano /opt/bestel-monitor/secrets/bestel.env
 sudo docker compose -p bestel-monitor -f compose.yaml run --rm --no-deps bestel-monitor python monitor_bestel.py --test-notification
 ```
 
-Este comando **sí enviará una alerta real** etiquetada como `PRUEBA`. Que la terminal muestre una respuesta HTTP `2xx` solo significa que Microsoft recibió la petición; verifica que tanto la tarjeta en Teams como el correo lleguen correctamente y revisa el historial de ejecución en Power Automate. No expongas la URL del webhook en capturas de pantalla (el script usa HTTPS y bloquea redirecciones por seguridad).
+Este comando **sí dispara una alerta real** etiquetada como `PRUEBA`. Un HTTP `2xx` solo confirma que el webhook recibió el payload; revisar que realmente lleguen tanto la tarjeta en Teams como el correo y checar el historial en Power Automate. No mostrar la URL en capturas (el script usa HTTPS y bloquea redirecciones).
 
 ---
 
-## 8. Desplegar el servicio en Portainer
+## 8. Desplegar en Portainer
 
-1. Abre Portainer y selecciona el entorno **local** de tu laptop.
-2. Ve a **Stacks → Add stack**, asígnale el nombre `bestel-monitor` y selecciona el **Web editor**.
-3. Pega el contenido completo de `/opt/bestel-monitor/compose.yaml`.
-4. Asegúrate de **no** activar la opción de descargar siempre la imagen (*Pull latest image*), ya que `bestel-monitor:2.0.0` existe solo localmente.
-5. Haz clic en **Deploy the stack**. *(No ejecutes `docker compose up` por terminal al mismo tiempo; elige un solo método para administrar el contenedor).*
-6. Ve a **Containers → bestel-monitor → Logs**. Tras completar los primeros ciclos válidos, el estado del contenedor debería cambiar a `healthy`.
+1. Entrar al entorno Docker local de la laptop en Portainer.
+2. Ir a **Stacks → Add stack** → nombre `bestel-monitor` → **Web editor**.
+3. Pegar todo el contenido de `/opt/bestel-monitor/compose.yaml`.
+4. Dejar desactivada la descarga forzada de imagen (*Pull latest image*), porque `bestel-monitor:2.0.0` es local.
+5. Dar clic en **Deploy the stack** (no levantar también con `docker compose up` por terminal; usar un solo gestor).
+6. Revisar **Containers → bestel-monitor → Logs**. Tras completar ciclos válidos debe marcar `healthy`.
 
-No necesitas abrir puertos entrantes ni exponer nada a la red. Verifica que los volúmenes (*bind mounts*) existan en la ruta de tu laptop (`/opt/bestel-monitor/...`). Si Portainer rechaza el archivo `seccomp_profile.json`, revisa que la ruta en el `compose.yaml` coincida exactamente con la del host antes de tocar opciones de seguridad.
+No requiere puertos abiertos ni acceso externo. Los *bind mounts* deben existir previamente en `/opt/bestel-monitor/` en la laptop. Si Portainer rechaza el perfil seccomp, verificar la ruta en el host y la versión antes de tocar opciones de seguridad.
 
-*(Alternativa si prefieres no usar Portainer Stacks)*:
+*(Alternativa si no se usa Portainer Stacks)*:
 ```bash
 sudo docker compose -p bestel-monitor -f /opt/bestel-monitor/compose.yaml up -d
 ```
 
 ---
 
-## 9. Monitoreo y operación diaria
+## 9. Verificación y operación diaria
 
-Puedes revisar el estado del contenedor en cualquier momento con estos comandos:
+Comandos rápidos para revisar estado:
 
 ```bash
 sudo docker ps --filter name=bestel-monitor
@@ -180,22 +178,22 @@ sudo docker inspect --format '{{.State.Health.Status}}' bestel-monitor
 sudo docker stats --no-stream bestel-monitor
 ```
 
-**Cómo funciona la resiliencia del monitor:**
-* **Estado `healthy`:** Requiere que los cinco recursos hayan tenido una lectura exitosa en los últimos 10 minutos. Si pasa a `unhealthy`, Docker **no** lo reiniciará solo (`restart: unless-stopped` actúa únicamente si el proceso principal muere por un error fatal). Los fallos temporales de lectura se registran, conservan el estado previo y se reintentan en el siguiente ciclo.
-* **Cortes de energía o red:** Si la laptop se apaga o pierde Internet, el monitor dejará de reportar. Para detectar estas caídas necesitarás una supervisión externa en otro equipo o un flujo remoto que alerte por ausencia de actividad (*heartbeat*).
-* **Cola de mensajes:** Las notificaciones fallidas se guardan en una base SQLite local y se reintentan hasta 20 por ciclo con garantía de entrega *"al menos una vez"* (si el servidor de Microsoft acepta el mensaje pero se corta la conexión antes de confirmar, podrías recibir un duplicado; puedes usar el campo `event_id` para filtrar repetidos). Si dejas el webhook vacío, los eventos nuevos se acumulan en la cola sin perderse. No hay recordatorios periódicos ni escalamientos automáticos.
+**Notas sobre el comportamiento del servicio:**
+* **`healthy`:** Exige una lectura válida de los cinco recursos en los últimos 10 minutos. Si pasa a `unhealthy`, Docker **no** lo reinicia solo (`restart: unless-stopped` solo actúa si el proceso sale por un error fatal). Los fallos temporales de lectura conservan el estado previo y reintentan en el siguiente ciclo.
+* **Caídas externas:** Si se apaga la laptop o se va el Internet, no habrá alertas. Para monitorear eso haría falta un servicio externo o un flujo remoto que detecte falta de latidos (*heartbeat*).
+* **Cola SQLite:** Guarda envíos fallidos y reintenta hasta 20 por ciclo bajo entrega *"al menos una vez"* (si el receptor acepta pero se corta la respuesta, puede haber duplicados; `event_id` sirve para deduplicar). Si el webhook queda vacío, las transiciones posteriores a la línea base se acumulan en cola sin perderse. No envía recordatorios periódicos ni escalamientos.
 
 ---
 
 ## 10. Reinicios y respaldos
 
-Cada vez que modifiques `config.json` o `bestel.env`, reinicia el contenedor desde Portainer o desde la terminal:
+Después de tocar `config.json` o `bestel.env`, reiniciar desde Portainer o con:
 
 ```bash
 sudo docker restart bestel-monitor
 ```
 
-Te sugiero probar un reinicio completo de la laptop durante una ventana de mantenimiento para confirmar que el servicio levanta solo:
+Conviene probar un reinicio completo de la laptop en ventana de mantenimiento y verificar al volver:
 
 ```bash
 sudo systemctl is-active docker
@@ -203,8 +201,8 @@ sudo docker ps --filter name=bestel-monitor
 sudo docker logs --tail 40 bestel-monitor
 ```
 
-### Cómo hacer un respaldo seguro
-Para evitar corrupción en la base de datos SQLite (`monitor.db`), **detén siempre el contenedor** antes de respaldar y nunca edites la base manualmente en caliente. Como el respaldo incluye contraseñas y webhooks, guárdalo cifrado y fuera de repositorios Git:
+### Respaldo en frío
+Detener siempre el contenedor antes de respaldar para no corromper `monitor.db` y nunca editar la base en caliente. Como incluye secretos, mantener el archivo cifrado, fuera de Git y con permisos restringidos:
 
 ```bash
 sudo install -d -m 700 /opt/bestel-backups
@@ -213,38 +211,39 @@ sudo tar -czf /opt/bestel-backups/bestel-respaldo-$(date +%F).tar.gz -C /opt/bes
 sudo chmod 600 /opt/bestel-backups/bestel-respaldo-*.tar.gz
 sudo docker start bestel-monitor
 ```
-*(Incluí la fecha automática en el nombre del archivo para que no sobrescribas respaldos anteriores; si `tar` llega a fallar, asegúrate de volver a arrancar el contenedor antes de revisar el error).*
+*(Si `tar` llega a fallar, volver a arrancar el contenedor igual antes de revisar qué pasó. Para restaurar, hacerlo siempre con el contenedor detenido y respaldando primero la carpeta actual).*
 
 ---
 
-## 11. Solución de problemas frecuentes
+## 11. Troubleshooting rápido
 
-* **`Permission denied` en logs o datos:** Verifica que las carpetas `data`, `logs`, `diagnostico` y `secrets` pertenezcan al UID/GID `1000`. Nunca uses `chmod 777`; el contenedor corre intencionalmente sin privilegios de `root`.
-* **Error en el sandbox de Chromium:** Guarda el mensaje exacto junto con tu versión de kernel y Docker para diagnosticar compatibilidad con `seccomp` o AppArmor. No uses `--no-sandbox` ni `privileged`.
-* **Recurso marcado como pendiente o sin lectura válida:** Revisa y calibra los selectores CSS de ese recurso en `config.json`. Un recurso sin lectura válida no significa que no haya fallas. Detén el contenedor principal antes de volver a correr `--diagnostic` para evitar procesos duplicados.
-* **Errores HTTP `401` o `403` en el webhook:** La URL del flujo de Power Automate es incorrecta, expiró o requiere permisos del tenant. No es un fallo de Docker.
-* **Errores HTTP `429` o `5xx`:** Microsoft está limitando peticiones o tiene fallas temporales. El monitor guardará las alertas en SQLite y las reintentará después.
-* **Llega la tarjeta a Teams pero no el correo:** Revisa los permisos del conector de Office 365 Outlook, los destinatarios y el historial de ejecución dentro de Power Automate.
-* **Consumo alto de memoria:** Revisa el uso real con `docker stats` antes de modificar `mem_limit` en el archivo Compose.
-* **Cambios en el inicio de sesión del portal:** Usa una cuenta de lectura autorizada y adapta los selectores; no intentes evadir controles de seguridad del sitio.
+* **`Permission denied`:** Verificar dueño UID/GID `1000` en `data`, `logs`, `diagnostico` y `secrets`. Nunca usar `chmod 777` (el contenedor corre sin `root`).
+* **Error en sandbox de Chromium:** Guardar el error completo, versión de Docker/kernel y perfil seccomp; no usar `--no-sandbox`, `SYS_ADMIN` ni `privileged`.
+* **Recurso pendiente / sin lectura válida:** Calibrar los selectores de ese recurso en `config.json` (no significa que no haya incidentes). Detener el contenedor principal antes de volver a correr `--diagnostic` para no empalmar procesos.
+* **HTTP `401`/`403` en webhook:** URL incorrecta, expirada o bloqueo de permisos en el tenant; no es problema de Docker.
+* **HTTP `429`/`5xx`:** Se queda en la cola SQLite; revisar límites y disponibilidad del flujo en Power Automate.
+* **Llega Teams pero no correo:** Revisar la acción de Outlook, destinatarios y conexiones dentro del flujo.
+* **Memoria alta:** Checar consumo real con `docker stats` antes de subir `mem_limit`.
+* **Cambios en login:** Usar cuenta de lectura autorizada y actualizar selectores; no evadir controles del portal.
 
 ---
 
-## 12. Pruebas unitarias y alcance de esta versión
+## 12. Tests unitarios y alcance actual
 
-El paquete incluye pruebas automatizadas para validar la lógica de estados y la cola de SQLite. Puedes correrlas de forma aislada dentro de la imagen (sin conexión a Internet ni envío de alertas):
+Para correr las pruebas de lógica de estados y cola SQLite de forma aislada (sin red ni envío de alertas):
 
 ```bash
 cd /opt/bestel-monitor
 sudo docker run --rm --network none --entrypoint python -v /opt/bestel-monitor/test_monitor.py:/app/test_monitor.py:ro bestel-monitor:2.0.0 -m unittest -v test_monitor
 ```
 
-> **Estado de validación:** La lógica interna y la sintaxis fueron verificadas previamente con dependencias simuladas, pero la construcción de la imagen, la prueba del navegador (`--browser-test`), la lectura real del portal y el envío hacia Teams/Outlook deben validarse directamente en este entorno antes de dar el sistema por listo para producción.
+> **Estado actual:** La sintaxis y la lógica SQLite ya pasaron pruebas con red simulada, pero falta validar directamente en esta laptop la construcción de la imagen, el `--browser-test`, la lectura real del portal y la entrega hacia Teams/Outlook antes de darlo por listo en producción.
 
 ---
 
-## Referencias útiles
-* [Documentación oficial de Playwright en Docker (Python)](https://playwright.dev/python/docs/docker)
-* [Crear Stacks en Portainer](https://docs.portainer.io/user/docker/stacks/add)
-* [Políticas de reinicio automático en Docker](https://docs.docker.com/engine/containers/start-containers-automatically/)
-* [Webhooks entrantes y Workflows en Microsoft Teams](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook)
+## Referencias
+
+* https://playwright.dev/python/docs/docker
+* https://docs.portainer.io/user/docker/stacks/add
+* https://docs.docker.com/engine/containers/start-containers-automatically/
+* https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-incoming-webhook
